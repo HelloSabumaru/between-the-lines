@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Between the Lines</string>
+    <style name="Theme.BetweenTheLines" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#171825</item>
+        <item name="android:statusBarColor">#171825</item>
+        <item name="android:navigationBarColor">#171825</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
