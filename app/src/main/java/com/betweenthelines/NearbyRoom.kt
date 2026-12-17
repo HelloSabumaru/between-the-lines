@@ -2,9 +2,11 @@ package com.betweenthelines
 
 import android.Manifest.permission
 import android.app.Application
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,11 +14,13 @@ import androidx.lifecycle.AndroidViewModel
 import com.betweenthelines.game.Match
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
 import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
 import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
 import com.google.android.gms.nearby.connection.DiscoveryOptions
 import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
@@ -27,6 +31,12 @@ import com.google.android.gms.nearby.connection.Strategy
 import java.util.Random
 
 enum class RoomMode { HOME, HOST, JOIN }
+
+enum class NearbySettings(val label: String) {
+    GAME("Open game settings"),
+    PLAY_SERVICES("Open Google Play services settings"),
+    LOCATION("Open location settings")
+}
 
 data class NearbyHost(val id: String, val name: String)
 data class Pairing(val id: String, val name: String, val digits: String?, val accepted: Boolean = false)
@@ -54,7 +64,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var canOpenSettings by mutableStateOf(false)
+    var settingsTarget by mutableStateOf<NearbySettings?>(null)
         private set
     var searching by mutableStateOf(false)
         private set
@@ -71,7 +81,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
 
     fun permissionsDenied() {
         permissionsFor = null
-        canOpenSettings = true
+        settingsTarget = NearbySettings.GAME
         message = if (Build.VERSION.SDK_INT <= 32) {
             "Allow the requested permissions in Settings to use Nearby. Choose precise location if that option appears."
         } else {
@@ -138,6 +148,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
 
     fun retryAdvertising() {
         message = null
+        settingsTarget = null
         updateAdvertising()
     }
 
@@ -186,7 +197,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
         pairing = null
         snapshot = null
         message = null
-        canOpenSettings = false
+        settingsTarget = null
     }
 
     override fun onCleared() {
@@ -214,10 +225,10 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
                 }
             },
             DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-        ).addOnFailureListener {
+        ).addOnFailureListener { error ->
             if (session == generation && hostId == null) {
                 searching = false
-                message = "Couldn’t search. Check Bluetooth, Wi-Fi, and the requested permissions."
+                reportSetupFailure("Couldn’t search for rooms", error)
             }
         }
     }
@@ -240,13 +251,46 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
             Protocol.SERVICE_ID,
             lifecycle(session),
             AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build()
-        ).addOnFailureListener {
+        ).addOnFailureListener { error ->
             if (session == generation && sequence == advertisement) {
                 advertising = false
                 advertisingFailed = true
-                message = "Couldn’t open the room. Check Bluetooth, Wi-Fi, and the requested permissions."
+                reportSetupFailure("Couldn’t open the room", error)
             }
         }
+    }
+
+    private fun reportSetupFailure(title: String, error: Exception) {
+        val code = (error as? ApiException)?.statusCode
+        val status = code?.let { "${ConnectionsStatusCodes.getStatusCodeString(it)} ($it)" }
+        Log.w("BetweenTheLines", "$title. ${status ?: error.javaClass.simpleName}")
+
+        val app = getApplication<Application>()
+        val missingPermission = requiredPermissions().any {
+            app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        val help = when {
+            missingPermission -> {
+                settingsTarget = NearbySettings.GAME
+                "Allow the requested permissions for Between the Lines in Settings."
+            }
+            code == ConnectionsStatusCodes.MISSING_SETTING_LOCATION_MUST_BE_ON -> {
+                settingsTarget = NearbySettings.LOCATION
+                "Turn on Location on this phone, then retry."
+            }
+            error is SecurityException || code in permissionErrors -> {
+                settingsTarget = NearbySettings.PLAY_SERVICES
+                "Check that Google Play services has Nearby devices permission, then retry."
+            }
+            code == ConnectionsStatusCodes.STATUS_RADIO_ERROR ||
+                code == ConnectionsStatusCodes.STATUS_NETWORK_NOT_CONNECTED -> {
+                settingsTarget = NearbySettings.PLAY_SERVICES
+                "Turn on Bluetooth and Wi-Fi. Check that Google Play services has Nearby devices permission."
+            }
+            else -> "Check Bluetooth and Wi-Fi, then retry."
+        }
+        val codeHint = code?.let { " (Nearby code $it)" }.orEmpty()
+        message = "$title$codeHint. $help"
     }
 
     private fun lifecycle(session: Int, request: Int? = null) = object : ConnectionLifecycleCallback() {
@@ -393,6 +437,19 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        private val permissionErrors = setOf(
+            ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH,
+            ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_ADMIN,
+            ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_ADVERTISE,
+            ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_CONNECT,
+            ConnectionsStatusCodes.MISSING_PERMISSION_BLUETOOTH_SCAN,
+            ConnectionsStatusCodes.MISSING_PERMISSION_ACCESS_WIFI_STATE,
+            ConnectionsStatusCodes.MISSING_PERMISSION_CHANGE_WIFI_STATE,
+            ConnectionsStatusCodes.MISSING_PERMISSION_NEARBY_WIFI_DEVICES,
+            ConnectionsStatusCodes.MISSING_PERMISSION_ACCESS_COARSE_LOCATION,
+            ConnectionsStatusCodes.MISSING_PERMISSION_ACCESS_FINE_LOCATION
+        )
+
         fun requiredPermissions(): Array<String> = buildList {
             if (Build.VERSION.SDK_INT <= 32) {
                 add(permission.ACCESS_COARSE_LOCATION)

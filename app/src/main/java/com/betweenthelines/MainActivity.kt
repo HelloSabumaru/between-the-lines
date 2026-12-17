@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             MaterialTheme(colorScheme = GameColors) {
-                GameScreen(room, ::enterRoom, ::openAppSettings)
+                GameScreen(room, ::enterRoom, ::openNearbySettings)
             }
         }
     }
@@ -111,8 +111,14 @@ class MainActivity : ComponentActivity() {
         checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
     }
 
-    private fun openAppSettings() {
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    private fun openNearbySettings(target: NearbySettings) {
+        val intent = if (target == NearbySettings.LOCATION) {
+            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        } else {
+            val settingsPackage = if (target == NearbySettings.GAME) packageName else "com.google.android.gms"
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", settingsPackage, null))
+        }
+        startActivity(intent)
     }
 }
 
@@ -129,7 +135,7 @@ private val GameColors = darkColorScheme(
 )
 
 @Composable
-private fun GameScreen(room: NearbyRoom, start: (RoomMode) -> Unit, settings: () -> Unit) {
+private fun GameScreen(room: NearbyRoom, start: (RoomMode) -> Unit, settings: (NearbySettings) -> Unit) {
     var confirmLeave by rememberSaveable { mutableStateOf(false) }
     val view = room.snapshot
     fun leave() {
@@ -166,9 +172,12 @@ private fun GameScreen(room: NearbyRoom, start: (RoomMode) -> Unit, settings: ()
                 }
 
                 room.message?.let { Status(it) }
+                room.settingsTarget?.let { target ->
+                    OutlinedButton(onClick = { settings(target) }) { Text(target.label) }
+                }
 
                 when {
-                    room.mode == RoomMode.HOME -> Home(room, start, settings)
+                    room.mode == RoomMode.HOME -> Home(room, start)
                     view == null -> Discover(room)
                     view.phase() == Match.Phase.LOBBY -> Lobby(room, view)
                     view.phase() == Match.Phase.RESULTS -> Results(room, view)
@@ -217,7 +226,7 @@ private fun GameScreen(room: NearbyRoom, start: (RoomMode) -> Unit, settings: ()
 }
 
 @Composable
-private fun Home(room: NearbyRoom, start: (RoomMode) -> Unit, settings: () -> Unit) {
+private fun Home(room: NearbyRoom, start: (RoomMode) -> Unit) {
     Spacer(Modifier.height(20.dp))
     Headline("Between the\nLines")
     PositionTrack(target = 63)
@@ -247,9 +256,6 @@ private fun Home(room: NearbyRoom, start: (RoomMode) -> Unit, settings: () -> Un
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         enabled = named
     ) { Text("Find a nearby room") }
-    if (room.canOpenSettings) {
-        TextButton(onClick = settings) { Text("Open app settings") }
-    }
 }
 
 @Composable
