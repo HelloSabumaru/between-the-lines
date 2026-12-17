@@ -8,6 +8,8 @@ Turn on Bluetooth and Wi-Fi. One player taps **Host a room**. Everyone else taps
 
 ## Build
 
-Install Android SDK 36 and run `./gradlew :app:assembleDebug` with Java 17 or newer. Gradle downloads a JDK 17 compiler if needed. The APK goes in `app/build/outputs/apk/debug/`.
+On 64-bit x86 Linux, run `./scripts/build-apk.sh` to install the Android SDK and build the APK. Review the SDK license if prompted. On other platforms, install Android SDK 36 and Build Tools 36.0.0, then run `./gradlew :app:assembleDebug`.
+
+Use Java 17 or newer. Gradle downloads a JDK 17 compiler if needed. The APK goes in `app/build/outputs/apk/debug/`.
 
 Run `./scripts/check-game.sh` to test the game rules.
