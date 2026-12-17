@@ -15,10 +15,36 @@ public final class GameChecks {
         deck();
         for (int players = 2; players <= Match.MAX_PLAYERS; players++) {
             fullMatch(players);
+            passAndPlay(players);
         }
         departures();
         admission();
         System.out.println("Game checks passed for all supported group sizes.");
+    }
+
+    private static void passAndPlay(int size) {
+        var game = new PassAndPlay(size, new Random(size));
+        for (int round = 1; round <= size * 2; round++) {
+            Snapshot handoff = game.snapshot();
+            check(handoff.phase() == Phase.CLUE && handoff.round() == round, "Start with a clue handoff");
+            check(handoff.target() == null, "Handoff hides target");
+            check(!game.move(Action.CLUE_GIVEN, null), "Handoff must come before clue");
+            game.showClue();
+            Snapshot clue = game.snapshot();
+            check(clue.viewerId().equals(clue.giverId()) && clue.target() != null, "Reveal to the clue giver");
+            check(game.move(Action.CLUE_GIVEN, null), "Hide target and pass to guesser");
+            game.showClue();
+            Snapshot guess = game.snapshot();
+            check(guess.viewerId().equals(guess.guesserId()) && guess.target() == null,
+                    "The guesser cannot reopen the secret");
+            check(game.move(Action.LOCK_GUESS, clue.target()), "Guesser can lock a guess");
+            Snapshot reveal = game.snapshot();
+            check(reveal.score() == round * 3 && clue.target().equals(reveal.target()), "Reveal and score");
+            check(game.move(Action.NEXT, null), "Group can advance");
+        }
+        check(game.snapshot().phase() == Phase.RESULTS, "One-phone results");
+        check(game.move(Action.START, null), "One-phone rematch");
+        check(game.snapshot().round() == 1 && game.snapshot().target() == null, "Rematch hides first target");
     }
 
     private static void scoring() {

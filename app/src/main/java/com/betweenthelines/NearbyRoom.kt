@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.betweenthelines.game.Match
+import com.betweenthelines.game.PassAndPlay
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
@@ -30,7 +31,7 @@ import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
 import java.util.Random
 
-enum class RoomMode { HOME, HOST, JOIN }
+enum class RoomMode { HOME, HOST, JOIN, LOCAL }
 
 enum class NearbySettings(val label: String) {
     GAME("Open game settings"),
@@ -49,6 +50,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
     private var advertising = false
     private var advertisement = 0
     private var match: Match? = null
+    private var passAndPlay: PassAndPlay? = null
     private var hostId: String? = null
     private var moveInFlight = 0
 
@@ -90,7 +92,7 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
     }
 
     fun start(wanted: RoomMode, notice: String? = null) {
-        require(wanted != RoomMode.HOME)
+        require(wanted == RoomMode.HOST || wanted == RoomMode.JOIN)
         permissionsFor = null
         leave()
         val name = Match.cleanName(nickname)
@@ -112,6 +114,24 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
         } else {
             discover()
         }
+    }
+
+    fun openLocal() {
+        leave()
+        mode = RoomMode.LOCAL
+    }
+
+    fun startLocal(playerCount: Int) {
+        if (mode != RoomMode.LOCAL || passAndPlay != null) return
+        val game = PassAndPlay(playerCount, Random())
+        passAndPlay = game
+        snapshot = game.snapshot()
+    }
+
+    fun showLocalClue() {
+        val game = passAndPlay ?: return
+        game.showClue()
+        snapshot = game.snapshot()
     }
 
     fun selectHost(host: NearbyHost) {
@@ -153,6 +173,11 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
     }
 
     fun move(action: Match.Action, position: Int? = null) {
+        val local = passAndPlay
+        if (local != null) {
+            if (local.move(action, position)) snapshot = local.snapshot()
+            return
+        }
         val view = snapshot ?: return
         val engine = match
         if (engine != null) {
@@ -177,16 +202,17 @@ class NearbyRoom(application: Application) : AndroidViewModel(application) {
     }
 
     fun leave() {
-        val wasActive = mode != RoomMode.HOME
+        val wasNearby = mode == RoomMode.HOST || mode == RoomMode.JOIN
         generation++
         attempt++
         advertisement++
-        if (wasActive) {
+        if (wasNearby) {
             client.stopAdvertising()
             client.stopDiscovery()
             client.stopAllEndpoints()
         }
         match = null
+        passAndPlay = null
         hostId = null
         mode = RoomMode.HOME
         advertising = false

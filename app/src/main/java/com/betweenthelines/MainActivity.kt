@@ -178,6 +178,7 @@ private fun GameScreen(room: NearbyRoom, start: (RoomMode) -> Unit, settings: (N
 
                 when {
                     room.mode == RoomMode.HOME -> Home(room, start)
+                    room.mode == RoomMode.LOCAL && view == null -> LocalSetup(room)
                     view == null -> Discover(room)
                     view.phase() == Match.Phase.LOBBY -> Lobby(room, view)
                     view.phase() == Match.Phase.RESULTS -> Results(room, view)
@@ -236,26 +237,56 @@ private fun Home(room: NearbyRoom, start: (RoomMode) -> Unit) {
         color = Mist
     )
     Text(
-        "Play with 2–6 people nearby, each on their own Android phone.",
+        "Play with 2–6 people on one phone or on nearby phones.",
         style = MaterialTheme.typography.bodyLarge,
         color = Mist
     )
+    Primary("Play on one phone", onClick = room::openLocal)
     Spacer(Modifier.height(6.dp))
     OutlinedTextField(
         value = room.nickname,
         onValueChange = room::editName,
-        label = { Text("Your nickname") },
+        label = { Text("Your nickname for nearby play") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
         modifier = Modifier.fillMaxWidth()
     )
     val named = Match.cleanName(room.nickname).isNotBlank()
-    Primary("Host a room", enabled = named) { start(RoomMode.HOST) }
+    OutlinedButton(
+        onClick = { start(RoomMode.HOST) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        enabled = named
+    ) { Text("Host a room") }
     OutlinedButton(
         onClick = { start(RoomMode.JOIN) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         enabled = named
     ) { Text("Find a nearby room") }
+}
+
+@Composable
+private fun LocalSetup(room: NearbyRoom) {
+    var players by rememberSaveable { mutableIntStateOf(2) }
+    Headline("Play on one phone")
+    Text("Sit in turn order and pass the phone when prompted.", color = Mist)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(
+            onClick = { players-- },
+            enabled = players > 2,
+            modifier = Modifier.semantics { contentDescription = "Remove a player" }
+        ) { Text("−") }
+        Text("$players players", style = MaterialTheme.typography.titleLarge)
+        OutlinedButton(
+            onClick = { players++ },
+            enabled = players < Match.MAX_PLAYERS,
+            modifier = Modifier.semantics { contentDescription = "Add a player" }
+        ) { Text("+") }
+    }
+    Primary("Start match") { room.startLocal(players) }
 }
 
 @Composable
@@ -317,6 +348,7 @@ private fun Lobby(room: NearbyRoom, view: Match.Snapshot) {
 @Composable
 private fun Round(room: NearbyRoom, view: Match.Snapshot) {
     val prompt = view.prompt() ?: return
+    val onePhone = room.mode == RoomMode.LOCAL
     val isGiver = view.viewerId() == view.giverId()
     val isGuesser = view.viewerId() == view.guesserId()
     val giver = view.players().firstOrNull { it.id() == view.giverId() }?.name().orEmpty()
@@ -329,6 +361,12 @@ private fun Round(room: NearbyRoom, view: Match.Snapshot) {
         color = Lilac,
         fontWeight = FontWeight.SemiBold
     )
+    if (onePhone && view.phase() == Match.Phase.CLUE && !isGiver) {
+        Headline("Pass to $giver")
+        Text("Only the clue giver should look at the screen when the target appears.", color = Mist)
+        Primary("Show secret target", onClick = room::showLocalClue)
+        return
+    }
     Headline(
         when (view.phase()) {
             Match.Phase.CLUE -> if (isGiver) "Give a clue" else "Listen for the clue"
@@ -384,18 +422,25 @@ private fun Round(room: NearbyRoom, view: Match.Snapshot) {
 
     when (view.phase()) {
         Match.Phase.CLUE -> if (isGiver) {
-            Text("Say a clue that fits the marked spot, then pass the turn to $guesser.", color = Mist)
-            Primary("Clue given", !room.sendingMove) { room.move(Match.Action.CLUE_GIVEN) }
+            val instruction = if (onePhone) {
+                "Say your clue, hide the target, then pass the phone to $guesser."
+            } else {
+                "Say a clue that fits the marked spot, then pass the turn to $guesser."
+            }
+            Text(instruction, color = Mist)
+            val label = if (onePhone) "Hide target and pass" else "Clue given"
+            Primary(label, !room.sendingMove) { room.move(Match.Action.CLUE_GIVEN) }
         } else {
             Text("$giver is choosing a clue.", color = Mist)
         }
         Match.Phase.GUESS -> if (isGuesser) {
-            Text("Move the marker to where the clue fits. Lock the group’s guess when you agree.", color = Mist)
+            if (onePhone) Text("$guesser, place the group’s guess.", color = Mist)
+            else Text("Move the marker to where the clue fits. Lock the group’s guess when you agree.", color = Mist)
             Primary("Lock guess", !room.sendingMove) { room.move(Match.Action.LOCK_GUESS, guess) }
         } else {
             Text("$guesser will place and lock the group’s guess.", color = Mist)
         }
-        Match.Phase.REVEAL -> if (view.viewerId() == Match.HOST_ID) {
+        Match.Phase.REVEAL -> if (onePhone || view.viewerId() == Match.HOST_ID) {
             val label = if (view.round() == view.totalRounds()) "See final score" else "Next round"
             Primary(label) { room.move(Match.Action.NEXT) }
         } else {
@@ -417,7 +462,7 @@ private fun Results(room: NearbyRoom, view: Match.Snapshot) {
         )
         Text("${view.totalRounds()} rounds with ${view.players().size} players", color = Mist)
     }
-    if (view.viewerId() == Match.HOST_ID) {
+    if (room.mode == RoomMode.LOCAL || view.viewerId() == Match.HOST_ID) {
         Primary("Play again") { room.move(Match.Action.START) }
     } else {
         Text("The host can start a rematch.", color = Mist)
